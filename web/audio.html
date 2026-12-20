@@ -1,0 +1,122 @@
+<style>
+#usb-audio { display:grid; gap:8px; max-width:28em; text-align:left; }
+#usb-audio button,#usb-audio select { background:#253344; color:white; padding:10px; font:inherit; border:1px solid #45586b; border-radius:10px; min-height:44px; }
+#usb-audio button[aria-pressed=true] { background:#106355 }
+#usb-audio #usb-mic[aria-pressed=true] { background:#a52b42 }
+#usb-audio output { font-size:.9em; color:#cbdae7 }
+#usb-audio input { width:100% }
+#draw-tools:has(#usb-mic[aria-pressed=true]) #draw-toggle::before {content:"● MIC · ";color:#ff909b}
+</style>
+<div id="usb-audio" class="wide">
+<select id="usb-route" aria-label="PC audio source">
+<option value="mirror">Mirror default PC output</option>
+<option value="private">Separate Sscrean USB output</option>
+</select>
+<button id="usb-listen" aria-pressed="false">Listen to PC</button>
+<output id="usb-listen-info" aria-live="polite">Select speakers or earbuds in Android's media output.</output>
+<label>Listening volume<input id="usb-volume" type="range" min="0" max="100" value="65"></label>
+<button id="usb-mic" aria-pressed="false">Enable microphone</button>
+<output id="usb-mic-info" aria-live="polite">Mic off. Use headphones to prevent echo.</output>
+</div>
+<script type="text/plain" id="usb-processor">
+AUDIO_WORKLET_CODE
+</script>
+<script>
+(() => {
+    const el = id => document.getElementById(id);
+    const route = el("usb-route"), volume = el("usb-volume");
+    const moduleURL = URL.createObjectURL(new Blob([el("usb-processor").textContent], {type:"text/javascript"}));
+    function setup(id, mic) {
+        const button = el(id), info = el(id + "-info"), initial = button.textContent;
+        let current;
+        function stop(reason) {
+            const s = current;
+            if (!s) return;
+            current = null;
+            clearTimeout(s.timer);
+            s.tracks?.getTracks().forEach(t => t.stop());
+            s.socket?.close();
+            s.node?.disconnect();
+            s.context?.close().catch(() => {});
+            button.textContent = initial;
+            button.setAttribute("aria-pressed","false");
+            if (!mic) route.disabled = false;
+            info.textContent = reason || (mic ? "Mic off" : "Listening stopped");
+        }
+        if (!mic) volume.oninput = () => {
+            if (current?.gain) current.gain.gain.value = volume.value / 100;
+        };
+        button.onclick = async () => {
+            if (current) return stop();
+            const s = current = {};
+            const mode = mic ? "mic" : route.value;
+            if (!mic) route.disabled = true;
+            button.textContent = "Cancel";
+            info.textContent = mic ? "Waiting for microphone permission…" : "Connecting…";
+            try {
+                const ctx = s.context = new AudioContext({sampleRate:48000, latencyHint:"interactive"});
+                await ctx.resume();
+                if (current !== s) return;
+                if (!ctx.audioWorklet || ctx.sampleRate !== 48000) throw Error("48 kHz AudioWorklet unavailable");
+                await ctx.audioWorklet.addModule(moduleURL);
+                if (current !== s) return;
+                if (mic) {
+                    const stream = await navigator.mediaDevices.getUserMedia({audio:{
+                        channelCount:1, echoCancellation:true, noiseSuppression:true
+                    }});
+                    if (current !== s) return stream.getTracks().forEach(t => t.stop());
+                    s.tracks = stream;
+                    stream.getAudioTracks()[0].onended = () => { if (s === current) stop("Mic disconnected"); };
+                }
+                const node = s.node = new AudioWorkletNode(ctx,"sscrean-usb",{
+                    numberOfInputs:mic ? 1 : 0, numberOfOutputs:1, outputChannelCount:[mic ? 1 : 2],
+                    processorOptions:{mic}
+                });
+                node.onprocessorerror = () => { if (s === current) stop("Audio processing error"); };
+                const socket = s.socket = new WebSocket("AUDIO_ENDPOINT/" + mode);
+                s.timer = setTimeout(() => {
+                    if (current === s && !s.ready) stop("USB audio connection timed out");
+                }, 12000);
+                socket.binaryType = "arraybuffer";
+                socket.onclose = e => { if (s === current) stop(e.reason || "USB audio disconnected"); };
+                if (mic) {
+                    s.source = ctx.createMediaStreamSource(s.tracks);
+                    s.source.connect(node);
+                    node.connect(ctx.destination);
+                    node.port.onmessage = e => {
+                        if (s.ready && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 4800)
+                            socket.send(e.data.buffer);
+                    };
+                } else {
+                    s.gain = ctx.createGain();
+                    s.gain.gain.value = volume.value / 100;
+                    node.connect(s.gain).connect(ctx.destination);
+                }
+                socket.onmessage = e => {
+                    if (s !== current) return;
+                    if (e.data === "ready") {
+                        clearTimeout(s.timer);
+                        s.ready = true;
+                        button.setAttribute("aria-pressed","true");
+                        button.textContent = mic ? "Stop microphone" : "Stop listening";
+                        info.textContent = mic ? "Mic live · Choose Sscrean_Mic on Linux" :
+                            mode === "private" ? "Choose Sscrean_USB as the app output on Linux." :
+                            "Playing PC sound · Laptop output unchanged";
+                    } else if (!mic && e.data.byteLength === 1920) {
+                        node.port.postMessage(new Int16Array(e.data), [e.data]);
+                        if (socket.readyState === WebSocket.OPEN) socket.send("ack");
+                    }
+                };
+            } catch (error) {
+                if (s === current) stop(error.message || String(error));
+            }
+        };
+        addEventListener("pagehide", () => stop());
+        if (mic) document.addEventListener("visibilitychange", () => {
+            if (document.hidden) stop("Mic off while page hidden");
+        });
+    }
+    setup("usb-listen", false);
+    setup("usb-mic", true);
+})();
+</script>

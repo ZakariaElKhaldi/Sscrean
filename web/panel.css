@@ -1,0 +1,51 @@
+#draw-tools {
+  position: fixed;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  left: max(10px, env(safe-area-inset-left));
+  z-index: 5;
+  color: #ecf5ff;
+  font: 14px/1.4 system-ui, sans-serif;
+  max-width: calc(100vw - 20px);
+  text-align: left;
+  color-scheme: dark;
+}
+#settings.lefty ~ #draw-tools { right: max(10px,env(safe-area-inset-right)); left:auto; text-align:right }
+#draw-tools [hidden] { display:none !important }
+#draw-tools button, #draw-tools select {
+  background:#253344;
+  color:inherit;
+  border:1px solid #45586b;
+  border-radius:10px;
+  font:inherit;
+  padding:8px 10px;
+  min-height:44px;
+  min-width:0;
+  margin:0;
+  cursor:pointer;
+  touch-action:manipulation;
+}
+#draw-tools button:focus-visible, #draw-tools select:focus-visible {outline:3px solid #93ebd8}
+#draw-tools button:active, #draw-tools button[aria-pressed=true] {background:#106355;border-color:#51ddbd}
+#draw-tools button[aria-pressed=true]::before {content:"✓ "}
+#draw-tools button:disabled {opacity:.55}
+#draw-tools #draw-toggle {background:#101a27ed;border-color:#4dbba9}
+#draw-panel {
+  background:#101a27fa;
+  padding:10px;
+  border-radius:16px;
+  margin-bottom:6px;
+  width:min(326px, calc(100vw - 44px));
+  max-height:calc(100dvh - 100px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  touch-action:pan-y;
+  box-shadow:0 6px 24px #0006;
+  text-align:left;
+}
+#draw-panel nav {display:flex;gap:4px;position:sticky;top:0;background:#101a27;padding-bottom:8px;z-index:1}
+#draw-panel nav button {flex:1;font-weight:600}
+#draw-panel nav button[aria-pressed=true]::before {content:none}
+#draw-panel footer,#draw-panel .tool-grid {display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#draw-panel footer {margin-top:8px;border-top:1px solid #364655;padding-top:8px}
+#draw-panel .wide {grid-column:1 / -1}
+#draw-pen,#draw-buffer {color:#8ee5d3;padding:6px;font-variant-numeric:tabular-nums}

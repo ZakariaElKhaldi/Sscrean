@@ -1,0 +1,190 @@
+<style>
+PANEL_CSS
+</style>
+<aside id="draw-tools" aria-label="Sscrean">
+<div id="draw-panel" hidden>
+<nav aria-label="Tool groups">
+<button id="show-draw" aria-controls="tools-draw" aria-pressed="true">Draw</button>
+<button id="show-video" aria-controls="tools-video" aria-pressed="false">Video</button>
+<!-- SOUND_BUTTON -->
+</nav>
+<div id="tools-draw" class="tool-grid">
+<output id="draw-pen" class="wide">Touch the canvas to test input</output>
+<button id="draw-undo" title="Ctrl+Z">Undo · Ctrl Z</button>
+<button id="draw-redo" title="Ctrl+Shift+Z">Redo · Ctrl ⇧ Z</button>
+<button id="draw-input">Pen only</button><button id="draw-touch">Touch</button>
+<button id="draw-stylus">Stylus</button><button id="draw-mouse">Mouse</button>
+<button id="draw-full">Fullscreen</button><button id="draw-wake">Keep awake</button>
+</div>
+<div id="tools-video" class="tool-grid" hidden>
+<output id="draw-buffer" class="wide">Measuring playback…</output>
+<button id="draw-video">Video</button><button id="draw-fast">Low latency</button>
+<button id="draw-fit">Fit canvas</button><button id="draw-stats">FPS counter</button>
+<select class="wide" id="draw-rate" aria-label="Target frame rate">
+<option value="">Target frame rate</option>
+<option value="30">30 fps</option><option value="60">60 fps</option>
+<option value="90">90 fps</option><option value="120">120 fps</option>
+</select>
+</div>
+<!-- SOUND_PANEL -->
+<footer>
+<button id="draw-settings">All settings</button><button id="draw-reset">Reconnect</button>
+</footer>
+</div>
+<button id="draw-toggle" aria-expanded="false" aria-controls="draw-panel">Draw</button>
+</aside>
+<script>
+(() => {
+  const el = id => document.getElementById(id);
+  const panel = el("draw-panel"), toggle = el("draw-toggle"), video = el("video");
+  const pressed = (id, state) => el(id).setAttribute("aria-pressed", String(state));
+  function change(id, checked) {
+    const input = el(id);
+    if (input.checked !== checked) {
+      input.checked = checked;
+      input.dispatchEvent(new Event("change"));
+    }
+  }
+  const groups = ["draw", "video", "sound"].filter(name => el("show-" + name));
+  for (const name of groups) {
+    el("show-" + name).onclick = () => {
+      for (const other of groups) {
+        el("tools-" + other).hidden = name !== other;
+        pressed("show-" + other, name === other);
+      }
+    };
+  }
+  let showFPS = true;
+  const switches = {
+    "draw-touch":"enable_touch", "draw-stylus":"enable_stylus",
+    "draw-mouse":"enable_mouse", "draw-fast":"aggressive_seeking",
+    "draw-video":"enable_video"
+  };
+  for (const [id, key] of Object.entries(switches)) {
+    el(id).onclick = () => {
+      if (key === "enable_video" && el("energysaving").checked) {
+        change("energysaving", false);
+        change(key, true);
+      } else {
+        change(key, !el(key).checked);
+      }
+      sync();
+    };
+  }
+  el("draw-stats").onclick = () => {
+    showFPS = !showFPS;
+    pressed("draw-stats", showFPS);
+    updateCounter();
+  };
+  function sync() {
+    for (const [id, key] of Object.entries(switches)) pressed(id, el(key).checked);
+    pressed("draw-stats", showFPS);
+    pressed("draw-input", !el("enable_touch").checked && el("enable_stylus").checked && !el("enable_mouse").checked);
+    pressed("draw-fit", !el("stretch").checked);
+    pressed("draw-full", !!document.fullscreenElement);
+    el("draw-full").disabled = !el("fullscreen");
+    const target = Math.round(frame_rate_scale(el("frame_rate").valueAsNumber));
+    el("draw-rate").value = String(target);
+    if (!el("draw-rate").value) el("draw-rate").value = "";
+  }
+  function show(open) {
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (open) sync();
+  }
+  toggle.onclick = () => show(panel.hidden);
+  el("settings").addEventListener("change", sync);
+  document.addEventListener("fullscreenchange", sync);
+  el("draw-full").onclick = () => el("fullscreen")?.click();
+  el("draw-settings").onclick = () => {
+    show(false);
+    el("settings").classList.remove("vanish");
+    if (!settings.visible) settings.toggle();
+  };
+  el("draw-input").onclick = () => {
+    const penOnly = el("draw-input").getAttribute("aria-pressed") !== "true";
+    change("enable_stylus", true);
+    change("enable_touch", !penOnly);
+    change("enable_mouse", !penOnly);
+    sync();
+  };
+  el("draw-fit").onclick = () => {
+    change("stretch", !el("stretch").checked);
+    sync();
+  };
+  el("draw-rate").onchange = e => {
+    if (!e.target.value || settings.webSocket.readyState !== WebSocket.OPEN) return;
+    const rate = el("frame_rate");
+    rate.value = frame_rate_scale_inv(Number(e.target.value));
+    rate.dispatchEvent(new Event("input"));
+    rate.dispatchEvent(new Event("change"));
+    sync();
+  };
+  // Use the same keyboard message format as Weylus and release modifiers in reverse order.
+  function shortcut(redo) {
+    const socket = settings.webSocket;
+    if (socket.readyState !== WebSocket.OPEN) return;
+    const keys = [["ControlLeft", "Control"], ...(redo ? [["ShiftLeft", "Shift"]] : []), ["KeyZ", redo ? "Z" : "z"]];
+    let ctrlKey = false, shiftKey = false;
+    function send([code, key], type) {
+      if (key === "Control") ctrlKey = type === "down";
+      if (key === "Shift") shiftKey = type === "down";
+      const event = new KeyboardEvent(type === "down" ? "keydown" : "keyup",
+        {code, key, ctrlKey, shiftKey, location: code === "KeyZ" ? 0 : 1});
+      socket.send(JSON.stringify({KeyboardEvent:new KEvent(type, event)}));
+    }
+    keys.forEach(key => send(key, "down"));
+    keys.reverse().forEach(key => send(key, "up"));
+  }
+  el("draw-undo").onclick = () => shortcut(false);
+  el("draw-redo").onclick = () => shortcut(true);
+  el("draw-reset").onclick = () => location.reload();
+  let lock, wanted = false;
+  const wake = el("draw-wake");
+  wake.disabled = !navigator.wakeLock;
+  if (wake.disabled) wake.textContent = "Wake unavailable";
+  async function updateWake() {
+    if (!wanted || document.hidden) {
+      if (lock) await lock.release();
+      return;
+    }
+    if (lock && !lock.released) return;
+    try {
+      lock = await navigator.wakeLock.request("screen");
+      lock.addEventListener("release", () => pressed("draw-wake", false));
+      pressed("draw-wake", true);
+      wake.textContent = "Keep awake";
+    } catch {
+      wanted = false;
+      wake.textContent = "Wake denied";
+    }
+  }
+  wake.onclick = () => { wanted = !wanted; updateWake(); };
+  document.addEventListener("visibilitychange", updateWake);
+  let last = -Infinity;
+  function inspect(e) {
+    if (panel.hidden || (e.type === "pointermove" && e.timeStamp - last < 80)) return;
+    last = e.timeStamp;
+    el("draw-pen").textContent = e.pointerType === "pen"
+      ? "Pen · " + Math.round(e.pressure * 100) + "% · tilt " + e.tiltX + "° / " + e.tiltY + "°"
+      : "Input · " + e.pointerType;
+  }
+  for (const type of ["pointerdown","pointermove"]) video.addEventListener(type, inspect, {passive:true});
+  let closed = false;
+  function updateCounter() {
+    if (closed || document.hidden) return;
+    const displayed = video.drawFPS;
+    const rate = displayed == null ? el("fps").value + " rx fps" : displayed + " fps";
+    toggle.textContent = showFPS ? "Draw · " + rate : "Draw";
+  }
+  addEventListener("load", () => {
+    if (typeof settings === "undefined") return;
+    settings.webSocket.addEventListener("close", () => {
+      closed = true;
+      toggle.textContent = "Disconnected · retry";
+      toggle.onclick = () => location.reload();
+    });
+    setInterval(updateCounter, 1500);
+  });
+})();
+</script>

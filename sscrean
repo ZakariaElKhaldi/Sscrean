@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(dirname "$(realpath "$0")")
+usage() {
+    cat <<'HELP'
+Sscrean • USB drawing and audio
+  ./sscrean                         Choose features in a desktop window
+  ./sscrean start [--vaapi] [--debug]   Drawing with optional audio controls
+  ./sscrean draw  [--vaapi] [--debug]   Drawing only
+  ./sscrean audio                      Playback and mic only
+  ./sscrean doctor                     Check dependencies and session services
+  ./sscrean install                    Install Arch Linux dependencies
+  ./sscrean browser PORT               Open a drawing session in another browser
+  ./sscrean test                       Run local regression tests
+
+Audio playback and the mic start off. Press Ctrl+C to end the session.
+HELP
+}
+fail() { echo "$*" >&2; exit 2; }
+mode=${1:-menu}
+if (( $# )); then shift; fi
+case $mode in
+    help|-h|--help) usage; exit ;;
+    test) exec bash "$root/tests/run.sh" "$@" ;;
+    install|doctor)
+        (( $# == 0 )) || fail "Unexpected option for $mode."
+        if [[ $mode == doctor ]]; then mode=check; fi
+        exec bash "$root/src/session.sh" "--$mode" ;;
+    browser)
+        [[ $# == 1 && $1 =~ ^(170[1-9]|1710)$ ]] || fail 'Specify the session port between 1701 and 1710.'
+        exec bash "$root/src/session.sh" --browser "$1" ;;
+    menu)
+        (( $# == 0 )) || fail 'Use draw or start with options.'
+        if ! command -v zenity >/dev/null || [[ -z ${WAYLAND_DISPLAY:-}${DISPLAY:-} ]]; then
+            usage
+            fail 'Desktop chooser unavailable. Use start, draw or audio.'
+        fi
+        choice=$(zenity --list --checklist --title=Sscrean --width=485 --height=360 \
+            --text='Choose USB session features. Sound and microphone stay off until enabled on Android.' \
+            --column=Use --column=Feature --column=Key --hide-column=3 --print-column=3 \
+            --ok-label=Start --separator=, \
+            TRUE 'Drawing and display' draw TRUE 'PC audio and Android microphone controls' audio \
+            FALSE 'Try hardware video encoding (VA-API)' vaapi FALSE 'Playback diagnostics' debug) || exit 0
+        case ",$choice," in
+            *,draw,*) mode=draw; if [[ ,$choice, == *,audio,* ]]; then mode=start; fi ;;
+            *,audio,*) mode=audio ;;
+            *) fail 'Select drawing or audio to begin.' ;;
+        esac
+        if [[ $mode != audio ]]; then
+            if [[ ,$choice, == *,vaapi,* ]]; then set -- "$@" --vaapi; fi
+            if [[ ,$choice, == *,debug,* ]]; then set -- "$@" --debug; fi
+        fi ;;
+    draw|audio|start) ;;
+    *) usage >&2; fail "Unknown command: $mode" ;;
+esac
+args=()
+case $mode in
+    audio) (( $# == 0 )) || fail 'Audio-only mode takes no video options.'; args+=(--audio-only) ;;
+    start) args+=(--audio) ;;
+esac
+for option in "$@"; do
+    case $option in
+        --debug|--vaapi) args+=("$option") ;;
+        *) fail "Unknown option: $option" ;;
+    esac
+done
+exec bash "$root/src/session.sh" "${args[@]}"

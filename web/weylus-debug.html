@@ -1,0 +1,58 @@
+<script>
+(() => {
+  const lines = [];
+  function report(message) {
+    lines.push(message);
+    if (lines.length <= 24) {
+      fetch("/usb-status/" + lines.length + "/" + encodeURIComponent(message.slice(0, 180)),
+        {cache:"no-store"}).catch(() => {});
+    }
+    const panel = document.getElementById("usb-status");
+    if (panel) panel.textContent = lines.join("\n");
+  }
+  let samples = 0;
+  window.reportPlayback = text => {
+    if (samples++ < 60) {
+      fetch("/usb-status/" + (100 + samples) + "/" + encodeURIComponent(text.replaceAll("·", "|")),
+        {cache:"no-store"}).catch(() => {});
+    }
+  };
+  addEventListener("error", e => report(e.message ||
+    "Load error: " + (e.target.src || e.target.tagName)), true);
+  addEventListener("unhandledrejection", e => report(String(e.reason)));
+  addEventListener("DOMContentLoaded", () => {
+    const video = document.querySelector("video");
+    video.addEventListener("playing", () => report("Video playing"), {once:true});
+    video.addEventListener("error", () => report("Video error " + video.error?.code));
+    report("Page ready");
+    video.requestVideoFrameCallback?.(() => {
+      report("Frame displayed");
+      document.getElementById("usb-status").hidden = true;
+    });
+  });
+  const ms = window.ManagedMediaSource || window.MediaSource;
+  report("H264 MSE support: " + !!ms?.isTypeSupported('video/mp4; codecs="avc1.4D403D"'));
+  window.WebSocket = class extends WebSocket {
+    constructor(...args) {
+      super(...args);
+      if (new URL(this.url).pathname !== "/ws") return;
+      report("Opening WebSocket");
+      this.addEventListener("open", () => report("WebSocket connected"));
+      this.addEventListener("close", e => report("Closed " + e.code));
+      this.addEventListener("error", () => report("WebSocket failed"));
+      let first = true;
+      this.addEventListener("message", e => {
+        if (typeof e.data !== "string") {
+          if (first) report("Video data received");
+          first = false;
+        } else {
+          const msg = JSON.parse(e.data);
+          if (msg.CapturableList) report("Capture sources: " + msg.CapturableList.length);
+          if (msg === "ConfigOk") report("Configuration accepted");
+          if (msg.Error) report(String(msg.Error));
+        }
+      });
+    }
+  };
+})();
+</script>
